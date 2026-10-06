@@ -1,5 +1,6 @@
 import io
 import os
+import requests
 from PIL import Image as PILImage
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -20,17 +21,40 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
 
+def get_image_bytes(image_field):
+    if not image_field:
+        return None
+    try:
+        image_field.open("rb")
+        content = image_field.read()
+        image_field.close()
+        if content:
+            return io.BytesIO(content)
+    except Exception:
+        pass
+
+    try:
+        if hasattr(image_field, "url") and image_field.url:
+            resp = requests.get(image_field.url, timeout=5)
+            if resp.status_code == 200:
+                return io.BytesIO(resp.content)
+    except Exception:
+        pass
+
+    return None
+
+
 def generate_conflict_excel(queryset, project_obj=None):
     wb = Workbook()
     ws = wb.active
     ws.title = "BaoCaoXungDot"
     ws.views.sheetView[0].showGridLines = True
 
-    # 🟢 CẤU HÌNH IN ẤN VỪA KHỔ GIẤY A4 NẰM NGANG
+    # CẤU HÌNH IN ẤN VỪA KHỔ GIẤY A4 NẰM NGANG
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.page_setup.fitToWidth = 1  # Tự co giãn vừa khít 1 trang ngang
-    ws.page_setup.fitToHeight = 0  # Chiều dài trang tự cuộn xuống trang 2, 3
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_margins.left = 0.3
     ws.page_margins.right = 0.3
@@ -78,7 +102,7 @@ def generate_conflict_excel(queryset, project_obj=None):
     ws["A4"].alignment = align_center
     ws.row_dimensions[4].height = 25
 
-    # 4. Cột (Cân đối tổng width ~ 135 để vừa vặn A4 Ngang)
+    # 4. Cột
     headers = [
         ("STT", 5),
         ("Mã Code", 14),
@@ -156,14 +180,10 @@ def generate_conflict_excel(queryset, project_obj=None):
         if total_images > 0:
             for idx, img_obj in enumerate(images):
                 img_row = start_row + idx
-                img_path = (
-                    getattr(img_obj.image, "path", None)
-                    if getattr(img_obj, "image", None)
-                    else None
-                )
-                if img_path and os.path.exists(img_path):
+                img_io = get_image_bytes(getattr(img_obj, "image", None))
+                if img_io:
                     try:
-                        with PILImage.open(img_path) as pil_img:
+                        with PILImage.open(img_io) as pil_img:
                             pil_img.thumbnail((110, 85))
                             img_byte_arr = io.BytesIO()
                             pil_img.convert("RGB").save(img_byte_arr, format="JPEG")
@@ -223,7 +243,6 @@ class NumberedCanvas(canvas.Canvas):
 def generate_conflict_pdf(queryset, project_obj=None):
     output = io.BytesIO()
 
-    # Khổ A4 Landscape (chiều rộng 841.89 pt, chiều cao 595.27 pt)
     doc = SimpleDocTemplate(
         output,
         pagesize=landscape(A4),
@@ -233,10 +252,8 @@ def generate_conflict_pdf(queryset, project_obj=None):
         bottomMargin=25,
     )
 
-    # Đăng ký font tiếng Việt hệ thống (Arial có sẵn trên Windows/Linux)
     font_name = "Helvetica"
     font_bold = "Helvetica-Bold"
-    font_italic = "Helvetica-Oblique"
 
     windows_arial = "C:\\Windows\\Fonts\\arial.ttf"
     windows_arial_bd = "C:\\Windows\\Fonts\\arialbd.ttf"
@@ -306,14 +323,12 @@ def generate_conflict_pdf(queryset, project_obj=None):
 
     elements = []
 
-    # 1. Header Công ty
     elements.append(
         Paragraph("CÔNG TY CỔ PHẦN TƯ VẤN VÀ XÂY DỰNG TECHBUILDING", style_company)
     )
     elements.append(Paragraph("", style_dept))
     elements.append(Spacer(1, 10))
 
-    # 2. Tiêu đề Báo Cáo
     title_text = (
         f"BÁO CÁO XUNG ĐỘT THIẾT KẾ - DỰ ÁN: {str(project_obj.name).upper()}"
         if project_obj
@@ -322,8 +337,6 @@ def generate_conflict_pdf(queryset, project_obj=None):
     elements.append(Paragraph(title_text, style_title))
     elements.append(Spacer(1, 12))
 
-    # 3. Bảng dữ liệu (Tổng chiều rộng: 801.89 pt vừa vặn A4 Ngang)
-    # [STT, Code, Tên, Dự án, Bộ môn, Vị trí, Lỗi, PA, Ý kiến, Ảnh, Trạng thái]
     col_widths = [22, 68, 80, 75, 45, 65, 105, 105, 95, 85, 56]
 
     table_data = [
@@ -386,16 +399,14 @@ def generate_conflict_pdf(queryset, project_obj=None):
         for i in range(row_span):
             img_cell = Paragraph("-", style_td_center)
             if total_images > i:
-                img_path = (
-                    getattr(images[i].image, "path", None)
-                    if getattr(images[i], "image", None)
-                    else None
-                )
-                if img_path and os.path.exists(img_path):
+                img_io = get_image_bytes(getattr(images[i], "image", None))
+                if img_io:
                     try:
-                        img_cell = RLImage(img_path, width=75, height=52)
+                        img_cell = RLImage(img_io, width=75, height=52)
                     except Exception:
                         img_cell = Paragraph("[Lỗi ảnh]", style_td_center)
+                else:
+                    img_cell = Paragraph("[K.ảnh]", style_td_center)
 
             if i == 0:
                 table_data.append(
@@ -430,7 +441,6 @@ def generate_conflict_pdf(queryset, project_obj=None):
                     ]
                 )
 
-        # Merge các ô khi có nhiều hơn 1 ảnh (SPAN cột 0..8 và cột 10)
         if row_span > 1:
             for c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 10]:
                 table_styles.append(("SPAN", (c, start_row), (c, end_row)))
@@ -442,7 +452,6 @@ def generate_conflict_pdf(queryset, project_obj=None):
     conflict_table.setStyle(TableStyle(table_styles))
     elements.append(conflict_table)
 
-    # Build PDF với canvas đánh số trang
     doc.build(elements, canvasmaker=NumberedCanvas)
     output.seek(0)
     return output
