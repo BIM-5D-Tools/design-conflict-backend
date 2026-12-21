@@ -1,10 +1,8 @@
 import io
 import os
 import requests
+import xlsxwriter
 from PIL import Image as PILImage
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.drawing.image import Image as OpenpyxlImage
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib import colors
 from reportlab.platypus import (
@@ -44,65 +42,129 @@ def get_image_bytes(image_field):
     return None
 
 
-def generate_conflict_excel(queryset, project_obj=None):
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "BaoCaoXungDot"
-    ws.views.sheetView[0].showGridLines = True
+def get_absolute_image_url(image_field, request=None):
+    """Lấy URL đầy đủ của ảnh để gắn hyperlink."""
+    if not image_field:
+        return None
+    raw_url = getattr(image_field, "url", None)
+    if not raw_url:
+        return None
+    if raw_url.startswith("http"):
+        return raw_url
+    if request:
+        return request.build_absolute_uri(raw_url)
+    return raw_url
+
+
+def generate_conflict_excel(queryset, project_obj=None, request=None):
+    output = io.BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    worksheet = workbook.add_worksheet("BaoCaoXungDot")
 
     # CẤU HÌNH IN ẤN VỪA KHỔ GIẤY A4 NẰM NGANG
-    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_margins.left = 0.3
-    ws.page_margins.right = 0.3
-    ws.page_margins.top = 0.4
-    ws.page_margins.bottom = 0.4
+    worksheet.set_landscape()
+    worksheet.set_paper(9)  # 9 = A4
+    worksheet.fit_to_pages(1, 0)
+    worksheet.set_margins(left=0.3, right=0.3, top=0.4, bottom=0.4)
+    worksheet.hide_gridlines(0)  # Hiển thị đường lưới
 
-    # 1. Styles
-    font_company = Font(name="Arial", size=9, bold=True, color="1E293B")
-    font_dept = Font(name="Arial", size=8, italic=True, color="64748B")
-    font_title = Font(name="Arial", size=13, bold=True, color="1E40AF")
-    font_header = Font(name="Arial", size=9, bold=True, color="FFFFFF")
-    font_cell = Font(name="Arial", size=8, color="334155")
-    font_cell_bold = Font(name="Arial", size=8, bold=True, color="1E293B")
-
-    fill_header = PatternFill(
-        start_color="1E40AF", end_color="1E40AF", fill_type="solid"
+    # 1. Styles (Formats)
+    fmt_company = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 9,
+            "bold": True,
+            "font_color": "#1E293B",
+            "valign": "vcenter",
+        }
     )
-    thin_border = Border(
-        left=Side(style="thin", color="CBD5E1"),
-        right=Side(style="thin", color="CBD5E1"),
-        top=Side(style="thin", color="CBD5E1"),
-        bottom=Side(style="thin", color="CBD5E1"),
+    fmt_dept = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 8,
+            "italic": True,
+            "font_color": "#64748B",
+            "valign": "vcenter",
+        }
     )
-    align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    fmt_title = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 13,
+            "bold": True,
+            "font_color": "#1E40AF",
+            "align": "center",
+            "valign": "vcenter",
+        }
+    )
+    fmt_header = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 9,
+            "bold": True,
+            "font_color": "#FFFFFF",
+            "bg_color": "#1E40AF",
+            "align": "center",
+            "valign": "vcenter",
+            "text_wrap": True,
+            "border": 1,
+            "border_color": "#CBD5E1",
+        }
+    )
+    fmt_cell_center = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 8,
+            "font_color": "#334155",
+            "align": "center",
+            "valign": "vcenter",
+            "text_wrap": True,
+            "border": 1,
+            "border_color": "#CBD5E1",
+        }
+    )
+    fmt_cell_left = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 8,
+            "font_color": "#334155",
+            "align": "left",
+            "valign": "vcenter",
+            "text_wrap": True,
+            "border": 1,
+            "border_color": "#CBD5E1",
+        }
+    )
+    fmt_cell_bold_center = workbook.add_format(
+        {
+            "font_name": "Arial",
+            "font_size": 8,
+            "bold": True,
+            "font_color": "#1E293B",
+            "align": "center",
+            "valign": "vcenter",
+            "text_wrap": True,
+            "border": 1,
+            "border_color": "#CBD5E1",
+        }
+    )
 
     # 2. Header công ty
-    ws.merge_cells("A1:D1")
-    ws["A1"] = "CÔNG TY CỔ PHẦN TƯ VẤN VÀ XÂY DỰNG TECHBUILDING"
-    ws["A1"].font = font_company
-
-    ws.merge_cells("A2:D2")
-    ws["A2"] = ""
-    ws["A2"].font = font_dept
+    worksheet.merge_range(
+        0, 0, 0, 3, "CÔNG TY CỔ PHẦN TƯ VẤN VÀ XÂY DỰNG TECHBUILDING", fmt_company
+    )
+    worksheet.merge_range(1, 0, 1, 3, "", fmt_dept)
 
     # 3. Tiêu đề
-    ws.merge_cells("A4:K4")
     title_text = (
         f"BÁO CÁO XUNG ĐỘT THIẾT KẾ - DỰ ÁN: {str(project_obj.name).upper()}"
         if project_obj
         else "BÁO CÁO XUNG ĐỘT THIẾT KẾ"
     )
-    ws["A4"] = title_text
-    ws["A4"].font = font_title
-    ws["A4"].alignment = align_center
-    ws.row_dimensions[4].height = 25
+    worksheet.set_row(3, 25)
+    worksheet.merge_range(3, 0, 3, 10, title_text, fmt_title)
 
-    # 4. Cột
+    # 4. Cột & Header bảng (row index 5 tương đương hàng 6 trong Excel)
     headers = [
         ("STT", 5),
         ("Mã Code", 14),
@@ -117,22 +179,19 @@ def generate_conflict_excel(queryset, project_obj=None):
         ("Trạng Thái", 10),
     ]
 
-    header_row = 6
-    ws.row_dimensions[header_row].height = 24
-    for col_idx, (text, width) in enumerate(headers, 1):
-        cell = ws.cell(row=header_row, column=col_idx, value=text)
-        cell.font = font_header
-        cell.fill = fill_header
-        cell.alignment = align_center
-        cell.border = thin_border
-        ws.column_dimensions[cell.column_letter].width = width
+    header_row = 5
+    worksheet.set_row(header_row, 24)
+    for col_idx, (text, width) in enumerate(headers):
+        worksheet.write(header_row, col_idx, text, fmt_header)
+        worksheet.set_column(col_idx, col_idx, width)
 
     status_map = {
         "NEW": "Mới phát hiện",
         "PENDING": "Đang xử lý",
         "DONE": "Đã hoàn thành",
     }
-    current_row = 7
+
+    current_row = 6  # Hàng 7 trong Excel
     stt = 1
 
     for item in queryset:
@@ -158,59 +217,76 @@ def generate_conflict_excel(queryset, project_obj=None):
         )
         status_text = status_map.get(item.status, item.status)
 
+        # Đặt chiều cao dòng & kẻ border sẵn cho tất cả các ô trong nhóm
+        row_height = 70 if total_images > 0 else 28
         for r in range(start_row, end_row + 1):
-            ws.row_dimensions[r].height = 70 if total_images > 0 else 28
-            for c in range(1, 12):
-                cell = ws.cell(row=r, column=c)
-                cell.border = thin_border
-                cell.font = font_cell
-                cell.alignment = align_left if c in [3, 4, 7, 8, 9] else align_center
+            worksheet.set_row(r, row_height)
+            for c in range(11):
+                fmt = fmt_cell_left if c in [2, 3, 6, 7, 8] else fmt_cell_center
+                worksheet.write_blank(r, c, None, fmt)
 
-        ws.cell(row=start_row, column=1, value=stt).font = font_cell_bold
-        ws.cell(row=start_row, column=2, value=item.code).font = font_cell_bold
-        ws.cell(row=start_row, column=3, value=item.name)
-        ws.cell(row=start_row, column=4, value=f"{proj_name}{zone_name}")
-        ws.cell(row=start_row, column=5, value=category_text)
-        ws.cell(row=start_row, column=6, value=position_text)
-        ws.cell(row=start_row, column=7, value=item.description or "-")
-        ws.cell(row=start_row, column=8, value=item.solution or "-")
-        ws.cell(row=start_row, column=9, value=item.comment or "-")
-        ws.cell(row=start_row, column=11, value=status_text)
+        # Ghi dữ liệu (nếu row_span > 1 thì merge_range luôn)
+        row_values = [
+            (0, stt, fmt_cell_bold_center),
+            (1, item.code, fmt_cell_bold_center),
+            (2, item.name, fmt_cell_left),
+            (3, f"{proj_name}{zone_name}", fmt_cell_left),
+            (4, category_text, fmt_cell_center),
+            (5, position_text, fmt_cell_center),
+            (6, item.description or "-", fmt_cell_left),
+            (7, item.solution or "-", fmt_cell_left),
+            (8, item.comment or "-", fmt_cell_left),
+            (10, status_text, fmt_cell_center),
+        ]
 
+        for col_idx, val, fmt in row_values:
+            if row_span > 1:
+                worksheet.merge_range(start_row, col_idx, end_row, col_idx, val, fmt)
+            else:
+                worksheet.write(start_row, col_idx, val, fmt)
+
+        # Chèn ảnh thumbnail kèm hyperlink click trực tiếp vào ảnh
         if total_images > 0:
             for idx, img_obj in enumerate(images):
                 img_row = start_row + idx
-                img_io = get_image_bytes(getattr(img_obj, "image", None))
+                img_field = getattr(img_obj, "image", None)
+                img_io = get_image_bytes(img_field)
+                img_url = get_absolute_image_url(img_field, request=request)
+
                 if img_io:
                     try:
                         with PILImage.open(img_io) as pil_img:
                             pil_img.thumbnail((110, 85))
                             img_byte_arr = io.BytesIO()
-                            pil_img.convert("RGB").save(img_byte_arr, format="JPEG")
+                            pil_img.convert("RGB").save(
+                                img_byte_arr, format="JPEG", quality=80
+                            )
                             img_byte_arr.seek(0)
-                        excel_img = OpenpyxlImage(img_byte_arr)
-                        ws.add_image(excel_img, f"J{img_row}")
-                    except Exception:
-                        ws.cell(row=img_row, column=10, value="[Lỗi ảnh]")
-                else:
-                    ws.cell(row=img_row, column=10, value="[K.ảnh]")
-        else:
-            ws.cell(row=start_row, column=10, value="-")
 
-        if row_span > 1:
-            for col_idx in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]:
-                ws.merge_cells(
-                    start_row=start_row,
-                    start_column=col_idx,
-                    end_row=end_row,
-                    end_column=col_idx,
-                )
+                        options = {
+                            "image_data": img_byte_arr,
+                            "x_offset": 4,
+                            "y_offset": 4,
+                            "object_position": 1,  # Di chuyển và đổi kích thước cùng ô
+                        }
+                        if img_url:
+                            options["url"] = img_url
+                            options["tip"] = "Click để xem ảnh gốc trên trình duyệt"
+
+                        worksheet.insert_image(
+                            img_row, 9, f"conflict_{item.id}_{idx}.jpg", options
+                        )
+                    except Exception:
+                        worksheet.write(img_row, 9, "[Lỗi ảnh]", fmt_cell_center)
+                else:
+                    worksheet.write(img_row, 9, "[K.ảnh]", fmt_cell_center)
+        else:
+            worksheet.write(start_row, 9, "-", fmt_cell_center)
 
         current_row += row_span
         stt += 1
 
-    output = io.BytesIO()
-    wb.save(output)
+    workbook.close()
     output.seek(0)
     return output
 

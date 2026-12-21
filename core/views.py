@@ -298,7 +298,11 @@ class DesignConflictViewSet(ModelViewSet):
             )
             return response
         else:
-            excel_file = generate_conflict_excel(queryset, project_obj=project_obj)
+            excel_file = generate_conflict_excel(
+                queryset,
+                project_obj=project_obj,
+                request=request,
+            )
             response = HttpResponse(
                 excel_file.getvalue(),
                 content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
