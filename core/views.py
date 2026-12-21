@@ -2,6 +2,7 @@
 
 from django.http import HttpResponse
 from django.contrib.auth import authenticate
+from rest_framework import DjangoFilterBackend
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 from rest_framework.decorators import action
@@ -253,10 +254,14 @@ class DesignConflictViewSet(ModelViewSet):
     serializer_class = DesignConflictSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    search_fields = ["code", "name", "axis", "description"]
+    
     filterset_fields = {
         'project': ['exact'],
         'status': ['exact'],
         'zone': ['exact'],
+        'category': ['exact'],
         'created_at': ['gte', 'lte'],
     }
 
@@ -270,11 +275,17 @@ class DesignConflictViewSet(ModelViewSet):
         queryset = self.filter_queryset(self.get_queryset())
 
         project_id = request.query_params.get("project")
-        project_obj = (
-            Project.objects.filter(id=project_id).first() if project_id else None
-        )
-        export_type = request.query_params.get("type", "excel").lower()
+        project_obj = None
+        if project_id:
+            try:
+                project_obj = Project.objects.filter(id=project_id).first()
+            except (ValidationError, ValueError):
+                return Response(
+                    {"message": "ID dự án không hợp lệ!"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
+        export_type = request.query_params.get("type", "excel").lower()
         base_filename = (
             f"Bao_Cao_Xung_Dot_{project_obj.code if project_obj else 'Tong_Hop'}"
         )
